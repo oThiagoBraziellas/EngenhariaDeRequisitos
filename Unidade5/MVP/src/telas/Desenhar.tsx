@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { Mapa } from '../comp/Mapa'
 import { aviso } from '../comp/Pecas'
 import { Icone } from '../comp/Icone'
-import { DATA_ATUAL, num } from '../lib/dados'
-import { muda, novoId, pode, registra, useEstado, useNdvi, useTalhoes } from '../lib/estado'
+import { DATA_ATUAL, area, num } from '../lib/dados'
+import { achaFazenda, muda, novoId, useEstado, useNdvi, useTalhoes } from '../lib/estado'
+import { contornoAuto } from '../lib/indices'
 import { areaHa, dentroDaArea, lngLatParaPct, perimetroKm, type LngLat } from '../lib/geo'
 import { vai } from '../lib/rotas'
 
@@ -32,77 +34,82 @@ export function lePoligono(txt: string): LngLat[] | null {
   }
 }
 
-export function Desenhar() {
+export function Desenhar({ faz }: { faz: string }) {
   const e = useEstado()
-  const ts = useTalhoes(e)
+  const f = achaFazenda(e, faz)
+  const ts = useTalhoes(e, faz)
   const [pts, setPts] = useState<LngLat[]>([])
   const [nome, setNome] = useState('')
   const [cult, setCult] = useState<'Soja' | 'Milho'>('Soja')
   const [camada, setCamada] = useState<'ndvi' | 'rgb'>('rgb')
-  const [origem, setOrigem] = useState<'desenho' | 'CAR'>('desenho')
   const [erro, setErro] = useState('')
+  const [auto, setAuto] = useState(false)
   const arq = useRef<HTMLInputElement>(null)
   const pct = useMemo(() => pts.map(lngLatParaPct), [pts])
-  const m = useNdvi(pts.length >= 3 ? pct : undefined, DATA_ATUAL)
+  const m = useNdvi(pts.length >= 3 && f?.cena ? { pct } : undefined, DATA_ATUAL)
   const ha = areaHa(pts)
+  const cena = !!f?.cena
   const desenho = useMemo(() => ({
     pts,
-    onAdd: (p: LngLat) => { if (!dentroDaArea(p)) { setErro('Fora da área da imagem de satélite da fazenda.'); return } setErro(''); setPts(q => [...q, p]) },
+    onAdd: (p: LngLat) => {
+      if (cena && !dentroDaArea(p)) { setErro('Fora da imagem de satélite da fazenda.'); return }
+      setErro('')
+      if (auto) { setAuto(false); contornoAuto(p, DATA_ATUAL).then(c => { if (c) { setPts(c); aviso('Contorno sugerido: confira e ajuste os cantos') } else setErro('Não consegui achar a borda da lavoura nesse ponto.') }); return }
+      setPts(q => [...q, p])
+    },
     onMove: (i: number, p: LngLat) => setPts(q => q.map((x, k) => k === i ? p : x)),
-  }), [pts])
+  }), [pts, cena, auto])
+  const enquadrar = useMemo(() => ts.length ? ts.flatMap(t => t.contorno) : f ? [[f.centro[0] - 0.008, f.centro[1] - 0.006], [f.centro[0] + 0.008, f.centro[1] + 0.006]] as LngLat[] : undefined, [ts, f])
+  if (!f) return <div className="pagina"><p className="sub">Fazenda não encontrada. <a href="#/fazendas">Voltar</a></p></div>
+  const padrao = 'Talhão ' + (ts.length + 1)
 
-  if (!pode(e, 'editar')) return <div className="pagina estreita"><div className="painel vazio"><Icone n="cadeado" c="g" /><h1>Só o produtor desenha talhões</h1><p className="nota">O agrônomo convidado vê os talhões, mas não altera.</p><a className="bt bt-v" href="#/talhoes">Ver talhões</a></div></div>
-
-  const importar = async (f: File) => {
-    const p = lePoligono(await f.text())
-    if (!p) { setErro('Não achei um polígono nesse arquivo. Use o GeoJSON ou KML baixado do CAR.'); return }
-    if (!p.some(dentroDaArea)) { setErro('O contorno do arquivo fica fora da área de exemplo (Rio Verde, GO).'); return }
-    setPts(p.length > 40 ? p.filter((_, i) => i % Math.ceil(p.length / 40) === 0) : p); setOrigem('CAR'); setErro('')
-    aviso('Contorno importado do CAR: confira os cantos no mapa')
+  const importar = async (arquivo: File) => {
+    const p = lePoligono(await arquivo.text())
+    if (!p) { setErro('Nenhum polígono no arquivo (use GeoJSON ou KML).'); return }
+    if (cena && !p.some(dentroDaArea)) { setErro('O contorno fica fora da imagem da fazenda.'); return }
+    setPts(p.length > 40 ? p.filter((_, i) => i % Math.ceil(p.length / 40) === 0) : p); setErro('')
   }
   const salvar = () => {
-    const n = nome.trim() || 'Talhão ' + (7 + e.proprios.length)
-    muda(x => ({ proprios: [...x.proprios, { id: novoId('P'), nome: n, cult, pct, origem }], safras: x.safras }))
-    registra('cadastrou o ' + n + ' (' + num(ha, 1) + ' ha, ' + origem + ')')
-    aviso(n + ' salvo com ' + num(ha, 1) + ' ha'); setPts([]); setNome(''); setOrigem('desenho')
+    const n = nome.trim() || padrao
+    muda(x => ({ proprios: [...x.proprios, { id: novoId('P'), faz, nome: n, cult, pct }] }))
+    aviso(n + ' salvo · ' + area(ha, e.unidade))
+    vai('fazenda/' + faz)
   }
 
   return (
     <div className="tela-desenho">
       <div className="des-mapa">
-        <Mapa data={DATA_ATUAL} camada={camada} talhoes={ts} desenho={desenho} rotulo="Mapa para desenhar o talhão: clique nos cantos" />
-        <div className="mapa-sobre mapa-ctl"><div className="seg" role="group" aria-label="Camada">
+        <Mapa data={DATA_ATUAL} camada={camada} livre={!cena} talhoes={ts} desenho={desenho} enquadrar={enquadrar} inicio={enquadrar}
+          margem={innerWidth > 860 ? { top: 60, bottom: 60, left: 60, right: 60 } : 30} rotulo="Mapa para desenhar o talhão" />
+        {cena && <div className="mapa-sobre mapa-ctl"><div className="seg" role="group" aria-label="Camada">
           <button aria-pressed={camada === 'rgb'} onClick={() => setCamada('rgb')}>Cor real</button>
-          <button aria-pressed={camada === 'ndvi'} onClick={() => setCamada('ndvi')}>Vigor (NDVI)</button>
-        </div></div>
+          <button aria-pressed={camada === 'ndvi'} onClick={() => setCamada('ndvi')}>NDVI</button>
+        </div></div>}
+        <AnimatePresence>{!pts.length && <motion.div className="dica-mapa" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>Toque nos cantos do talhão</motion.div>}</AnimatePresence>
       </div>
       <section className="des-lado">
-        <a className="voltar" href="#/talhoes"><Icone n="voltar" c="p" />Talhões</a>
-        <div className="cab"><div><h1>Novo talhão</h1><p>Clique nos cantos do talhão no mapa e arraste para ajustar a borda</p></div></div>
-        <dl className="ficha tres">
-          <div><dt>Área</dt><dd>{ha ? num(ha, 1) + ' ha' : '-'}</dd></div>
+        <a className="voltar" href={ts.length ? '#/fazenda/' + faz : '#/fazendas'}><Icone n="voltar" c="p" />{ts.length ? f.nome : 'Fazendas'}</a>
+        <h1>{ts.length ? 'Novo talhão' : 'Primeiro talhão'}</h1>
+        <p className="sub">{f.nome}</p>
+        <dl className="numeros">
+          <div><dt>Área</dt><dd>{ha ? area(ha, e.unidade) : '-'}</dd></div>
           <div><dt>Perímetro</dt><dd>{pts.length > 2 ? num(perimetroKm(pts), 2) + ' km' : '-'}</dd></div>
-          <div><dt>NDVI médio</dt><dd>{m ? num(m.media) : '-'}</dd></div>
+          {cena && <div><dt>NDVI</dt><dd>{m ? num(m.media) : '-'}</dd></div>}
         </dl>
         {erro && <p className="erro" role="alert">{erro}</p>}
         <label className="rot" htmlFor="nome-t">Nome</label>
-        <input id="nome-t" className="campo" value={nome} onChange={ev => setNome(ev.target.value)} placeholder={'Talhão ' + (7 + e.proprios.length)} maxLength={30} />
-        <label className="rot" id="cult-rot">Cultura nesta safra</label>
-        <div className="chips" role="group" aria-labelledby="cult-rot">
-          {(['Soja', 'Milho'] as const).map(c => <button key={c} className="chip" aria-pressed={cult === c} onClick={() => setCult(c)}>{c}</button>)}
+        <input id="nome-t" className="campo" value={nome} onChange={ev => setNome(ev.target.value)} placeholder={padrao} maxLength={30} />
+        <label className="rot" id="cult-rot">Cultura</label>
+        <div className="seg claro" role="group" aria-labelledby="cult-rot">
+          {(['Soja', 'Milho'] as const).map(c => <button key={c} aria-pressed={cult === c} onClick={() => setCult(c)}>{c}</button>)}
         </div>
         <div className="bts">
-          <button className="bt bt-c" disabled={!pts.length} onClick={() => setPts(q => q.slice(0, -1))}>Desfazer canto</button>
-          <button className="bt bt-a" disabled={pts.length < 3} onClick={salvar}>Salvar talhão</button>
+          <button className="bt bt-c" disabled={!pts.length} onClick={() => setPts(q => q.slice(0, -1))}>Desfazer</button>
+          <button className="bt bt-p" disabled={pts.length < 3} onClick={salvar}>Salvar</button>
         </div>
-        <div className="painel car">
-          <b>Importar do CAR</b>
-          <p className="nota">Envie o contorno do Cadastro Ambiental Rural em GeoJSON ou KML (RF21).</p>
-          <input ref={arq} type="file" accept=".geojson,.json,.kml" hidden onChange={ev => { const f = ev.target.files?.[0]; if (f) importar(f); ev.target.value = '' }} />
-          <button className="bt bt-c" onClick={() => arq.current?.click()}><Icone n="upload" c="p" />Escolher arquivo</button>
-        </div>
-        <p className="nota">Imagem real do Sentinel-2 de 25/12/2025 sobre o fundo de satélite. A área é calculada pelas coordenadas dos cantos; o NDVI é a média das células de 20 m dentro do contorno.</p>
-        {e.proprios.length > 0 && <button className="bt bt-t" onClick={() => vai('talhoes')}>Ver os {e.proprios.length} talhão(ões) que você desenhou</button>}
+        <input ref={arq} type="file" accept=".geojson,.json,.kml" hidden onChange={ev => { const a = ev.target.files?.[0]; if (a) importar(a); ev.target.value = '' }} />
+        {cena && <button className={'bt largo ' + (auto ? 'bt-p' : 'bt-c')} onClick={() => { setPts([]); setAuto(a => !a) }}>{auto ? 'Toque dentro da lavoura no mapa' : 'Sugerir contorno pelo satélite'}</button>}
+        <button className="bt-txt" onClick={() => arq.current?.click()}><Icone n="upload" c="p" />Importar KML ou GeoJSON (CAR)</button>
       </section>
     </div>
   )

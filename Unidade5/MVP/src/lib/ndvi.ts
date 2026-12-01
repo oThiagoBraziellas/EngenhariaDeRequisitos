@@ -4,7 +4,7 @@ import type { Pct } from './geo'
 interface Grade { w: number; h: number; v: Uint8Array }
 const cache = new Map<string, Promise<Grade>>()
 
-function carrega(data: string): Promise<Grade> {
+export function carrega(data: string): Promise<Grade> {
   let p = cache.get(data)
   if (!p) {
     p = new Promise((ok, erro) => {

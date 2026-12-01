@@ -1,62 +1,54 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { LayoutGroup, motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { Mapa } from '../comp/Mapa'
-import { Pri, aviso } from '../comp/Pecas'
+import { EASE, Pri, aviso } from '../comp/Pecas'
 import { Icone } from '../comp/Icone'
-import { ALERTAS, DATA_ATUAL, FOTO_EXEMPLO, SEDE, km } from '../lib/dados'
-import { inspDoAlerta, minutos, muda, novoId, retornoCampo, totalM, useAtivos, useEstado, useOnline, useRotaOrdenada, useTalhoes, type Estado } from '../lib/estado'
-import { aoLongo, distM, dentroDaArea, rumo, type LngLat } from '../lib/geo'
+import { ALERTAS, DATA_ATUAL, FOTO_EXEMPLO, km } from '../lib/dados'
+import { achaFazenda, inspDoAlerta, minutos, muda, novoId, retornoCampo, sedeDa, totalM, useEstado, useOnline, useRotaOrdenada, useTalhoes, type Estado } from '../lib/estado'
+import { aoLongo, distM, rumo, type LngLat } from '../lib/geo'
 import { vai } from '../lib/rotas'
 
-/* ---------------- Rota do dia (UC01, RF10) ---------------- */
+const semFazenda = <div className="pagina"><p className="sub">Escolha uma fazenda. <a href="#/fazendas">Fazendas</a></p></div>
+
+/* ---------------- Rota com todos os alertas (UC01, RF10) ---------------- */
 export function RotaTela() {
   const e = useEstado()
-  const ts = useTalhoes(e)
-  const ativos = useAtivos(e)
-  const r = useRotaOrdenada(e)
-  const fora = ativos.filter(a => !e.rota.includes(a.id))
-  const [mudou, setMudou] = useState<string | null>(null)
-  const rotaMapa = useMemo(() => ({ sede: SEDE, paradas: r.map(p => ({ pos: p.pos, pri: p.a.pri, feita: !!inspDoAlerta(e, p.a.id) })) }), [r, e])
+  const f = achaFazenda(e, e.fazenda)
+  const ts = useTalhoes(e, e.fazenda)
+  const r = useRotaOrdenada(e, e.fazenda)
+  const sede = sedeDa(e, e.fazenda)
+  const rotaMapa = useMemo(() => ({ sede, paradas: r.map(p => ({ pos: p.pos, pri: p.a.pri, feita: !!inspDoAlerta(e, p.a.id) })) }), [r, e, sede])
+  if (!f) return semFazenda
   const nomeT = (id: string) => ts.find(t => t.id === id)?.nome
-  const inclui = (id: string) => { muda(x => ({ rota: [...x.rota, id] })); setMudou(id); setTimeout(() => setMudou(null), 2400) }
-  const tira = (id: string) => muda(x => ({ rota: x.rota.filter(i => i !== id) }))
-  const primeiroAberto = r.findIndex(p => !inspDoAlerta(e, p.a.id))
+  const aberto = r.findIndex(p => !inspDoAlerta(e, p.a.id))
+  const feitas = r.length - r.filter(p => !inspDoAlerta(e, p.a.id)).length
 
   return (
     <div className="tela-rota">
-      <div className="rota-mapa"><Mapa data={DATA_ATUAL} camada="rgb" talhoes={ts} rota={rotaMapa} rotulo="Mapa com a rota de hoje" /></div>
+      <div className="rota-mapa"><Mapa data={DATA_ATUAL} camada="rgb" livre talhoes={ts} rota={rotaMapa} enquadrar={[sede, ...ts.flatMap(t => t.contorno)]} inicio={ts.flatMap(t => t.contorno)} margem={50} rotulo="Mapa com a rota" /></div>
       <section className="rota-lado">
-        <div className="cab"><div><h1>Rota do dia</h1><p>Saindo da sede · ordem pelo menor caminho, puxando a prioridade alta para o começo</p></div></div>
-        <div className="numeros-grandes">
-          <div><strong>{r.length}</strong><span>pontos</span></div>
-          <div><strong>{km(totalM(r)).replace(' km', '')}</strong><span>km pela estrada</span></div>
-          <div><strong>~{minutos(r)}</strong><span>min com inspeções</span></div>
-        </div>
-        {!r.length && <div className="painel vazio-pq"><b>Nada para visitar hoje</b><p className="nota">Sem pontos críticos na rota. A próxima imagem do Sentinel-2 chega em 30/12 (UC01, fluxo A1).</p></div>}
-        <LayoutGroup>
-          <ol className="paradas grande">
-            {r.map((p, i) => {
-              const feita = inspDoAlerta(e, p.a.id)
-              return (
-                <motion.li layout key={p.a.id} transition={{ type: 'spring', stiffness: 420, damping: 36 }} className={(mudou === p.a.id ? 'mudou ' : '') + (feita ? 'feita' : '')}>
-                  <b className={'num-placa ' + p.a.pri}>{feita ? <Icone n="check" c="p" /> : i + 1}</b>
-                  <div><b>{nomeT(p.a.t)} · {p.a.tipo.toLowerCase()}</b><span>+{km(p.m)} · <Pri p={p.a.pri} />{mudou === p.a.id ? ' · novo na rota' : ''}{feita ? ' · ' + feita.achado.toLowerCase() : ''}</span></div>
-                  <button className="x" onClick={() => tira(p.a.id)} aria-label={'Tirar ' + nomeT(p.a.t) + ' da rota'}><Icone n="x" c="p" /></button>
-                </motion.li>
-              )
-            })}
-          </ol>
-        </LayoutGroup>
-        <button className="bt bt-a largo" disabled={primeiroAberto < 0} onClick={() => vai('navegar/' + primeiroAberto)}>
-          {primeiroAberto <= 0 ? 'Iniciar rota' : `Continuar do ponto ${primeiroAberto + 1}`}
-        </button>
-        {fora.length > 0 && <>
-          <h2 className="sec">Fora da rota</h2>
-          <ul className="paradas fora">
-            {fora.map(a => <li key={a.id}><Pri p={a.pri} /><div><b>{nomeT(a.t)} · {a.tipo.toLowerCase()}</b><span>confiança {a.conf}%</span></div><button className="bt bt-c" onClick={() => inclui(a.id)}><Icone n="mais" c="p" />Incluir</button></li>)}
-          </ul>
-        </>}
-        <p className="nota">Distância pela estrada estimada em 1,25 vez a linha reta. A rota fica guardada no aparelho para usar sem sinal.</p>
+        <h1>Campo</h1>
+        <p className="sub">{f.nome} · rota com todos os alertas</p>
+        <dl className="numeros">
+          <div><dt>Pontos</dt><dd>{feitas}/{r.length}</dd></div>
+          <div><dt>Distância</dt><dd>{km(totalM(r))}</dd></div>
+          <div><dt>Tempo</dt><dd>~{minutos(r)} min</dd></div>
+        </dl>
+        {!r.length && <div className="vazio"><Icone n="check" /><b>Nada para visitar</b></div>}
+        <ol className="paradas">
+          {r.map((p, i) => {
+            const q = inspDoAlerta(e, p.a.id)
+            return (
+              <motion.li key={p.a.id} className={q ? 'feita' : ''} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.06, duration: 0.3, ease: EASE }}>
+                <b className={'num ' + p.a.pri}>{q ? <Icone n="check" c="p" /> : i + 1}</b>
+                <div><b>{nomeT(p.a.t)} · {p.a.tipo}</b><span>+{km(p.m)} · <Pri p={p.a.pri} />{q ? ' · ' + (q.confirmada ? 'confirmado' : 'descartado') : ''}</span></div>
+                {!q && <button className="bt-ic" onClick={() => vai('navegar/' + i)} aria-label={'Ir para o ponto ' + (i + 1)}><Icone n="seta" /></button>}
+              </motion.li>
+            )
+          })}
+        </ol>
+        {aberto >= 0 && <button className="bt bt-p largo" onClick={() => vai('navegar/' + aberto)}>{aberto === 0 && !feitas ? 'Iniciar rota' : `Continuar do ponto ${aberto + 1}`}</button>}
+        {e.insp.length > 0 && <a className="bt bt-c largo" href="#/fila">Inspeções de hoje ({e.insp.length})</a>}
       </section>
     </div>
   )
@@ -65,34 +57,37 @@ export function RotaTela() {
 /* ---------------- A caminho do ponto (RF14) ---------------- */
 export function Navegar({ i }: { i: number }) {
   const e = useEstado()
-  const ts = useTalhoes(e)
-  const r = useRotaOrdenada(e)
+  const f = achaFazenda(e, e.fazenda)
+  const ts = useTalhoes(e, e.fazenda)
+  const r = useRotaOrdenada(e, e.fazenda)
+  const sede = sedeDa(e, e.fazenda)
   const x = r[Math.min(i, r.length - 1)]
-  const de = i === 0 ? SEDE : r[i - 1]?.pos || SEDE
+  const de = i === 0 ? sede : r[i - 1]?.pos || sede
   const [eu, setEu] = useState<LngLat>(de)
-  const [modo, setModo] = useState<'procurando' | 'gps' | 'simulado' | 'negado'>('procurando')
+  const [modo, setModo] = useState<'procurando' | 'gps' | 'simulado'>('procurando')
   const [t, setT] = useState(0)
 
   useEffect(() => {
-    if (!('geolocation' in navigator)) { setModo('simulado'); return }
+    if (!('geolocation' in navigator) || !x) { setModo('simulado'); return }
     const w = navigator.geolocation.watchPosition(
-      p => { const ll: LngLat = [p.coords.longitude, p.coords.latitude]; if (dentroDaArea(ll)) { setModo('gps'); setEu(ll) } else setModo(m => m === 'gps' ? m : 'simulado') },
-      () => setModo('negado'), { enableHighAccuracy: true, maximumAge: 5000, timeout: 8000 })
-    const tm = setTimeout(() => setModo(m => m === 'procurando' ? 'simulado' : m), 4000)
+      p => { const ll: LngLat = [p.coords.longitude, p.coords.latitude]; if (distM(ll, x.pos) < 5000) { setModo('gps'); setEu(ll) } else setModo(m => m === 'gps' ? m : 'simulado') },
+      () => setModo('simulado'), { enableHighAccuracy: true, maximumAge: 5000, timeout: 8000 })
+    const tm = setTimeout(() => setModo(m => m === 'procurando' ? 'simulado' : m), 3000)
     return () => { navigator.geolocation.clearWatch(w); clearTimeout(tm) }
-  }, [])
-  // fora da fazenda de exemplo, o trajeto é simulado ao longo do caminho
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [i])
+  // longe da fazenda, o trajeto é simulado ao longo do caminho
   useEffect(() => {
-    if (modo !== 'simulado' && modo !== 'negado') return
-    if (!x) return
-    let raf = 0; const t0 = performance.now(), dur = 14000
-    const tick = (n: number) => { const f = Math.min(1, (n - t0) / dur); setT(f); setEu(aoLongo([de, x.pos], f * 0.96)); if (f < 1) raf = requestAnimationFrame(tick) }
+    if (modo !== 'simulado' || !x) return
+    let raf = 0; const t0 = performance.now(), dur = 12000
+    const tick = (n: number) => { const fr = Math.min(1, (n - t0) / dur); setT(fr); setEu(aoLongo([de, x.pos], fr * 0.97)); if (fr < 1) raf = requestAnimationFrame(tick) }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modo, i])
-  const rotaMapa = useMemo(() => x ? ({ sede: SEDE, paradas: r.map((p, k) => ({ pos: p.pos, pri: p.a.pri, feita: k < i, ativa: k === i })) }) : undefined, [r, i, x])
-  if (!x) return <div className="pagina"><p className="nota">Sem pontos na rota. <a href="#/rota">Voltar para a rota</a></p></div>
+  const rotaMapa = useMemo(() => x ? ({ sede, paradas: r.map((p, k) => ({ pos: p.pos, pri: p.a.pri, feita: k < i, ativa: k === i })) }) : undefined, [r, i, x, sede])
+  if (!f) return semFazenda
+  if (!x) return <div className="pagina"><p className="sub">Sem pontos na rota. <a href="#/campo">Voltar</a></p></div>
   const resta = distM(eu, x.pos) * 1.25
   const ang = rumo(eu, x.pos)
   const t1 = ts.find(tt => tt.id === x.a.t)!
@@ -100,31 +95,34 @@ export function Navegar({ i }: { i: number }) {
 
   return (
     <div className="tela-nav">
-      <div className="nav-mapa"><Mapa data={DATA_ATUAL} camada="rgb" talhoes={ts} rota={rotaMapa} eu={eu} enquadrar={[de, x.pos]} rotulo="Mapa a caminho do ponto" /></div>
+      <div className="nav-mapa"><Mapa data={DATA_ATUAL} camada="rgb" livre talhoes={ts} rota={rotaMapa} eu={eu} enquadrar={[de, x.pos]} inicio={[de, x.pos]} margem={60} rotulo="Mapa a caminho do ponto" /></div>
       <section className="nav-painel">
-        <a className="voltar" href="#/rota"><Icone n="voltar" c="p" />Rota</a>
+        <a className="voltar" href="#/campo"><Icone n="voltar" c="p" />Rota</a>
         <div className="nav-topo">
-          <b className={'num-placa grande ' + x.a.pri}>{i + 1}</b>
-          <div><h1>{t1.nome}</h1><p>{x.a.tipo} · ponto {i + 1} de {r.length}</p></div>
+          <b className={'num grande ' + x.a.pri}>{i + 1}</b>
+          <div><h1>{t1.nome}</h1><p className="sub">{x.a.tipo} · ponto {i + 1} de {r.length}</p></div>
         </div>
         <div className="bussola">
           <motion.div className="seta" animate={{ rotate: ang }} transition={{ type: 'spring', stiffness: 120, damping: 18 }}><Icone n="seta-cheia" /></motion.div>
-          <div><strong>{resta >= 1000 ? km(resta) : Math.round(resta) + ' m'}</strong><span>rumo {Math.round(ang)}° · {perto ? 'você chegou à área' : 'siga pela estrada interna até a borda do talhão'}</span></div>
+          <div><strong>{resta >= 1000 ? km(resta) : Math.round(resta) + ' m'}</strong><span>{perto ? 'Você chegou' : 'rumo ' + Math.round(ang) + '°'}</span></div>
         </div>
-        <p className={'gps ' + modo}>
-          <Icone n="alvo" c="p" />
-          {modo === 'gps' ? 'GPS do aparelho ligado' : modo === 'procurando' ? 'Procurando o GPS...' : modo === 'negado' ? 'GPS sem permissão: trajeto simulado' : 'Você está fora da fazenda de exemplo: trajeto simulado'}
-          {modo !== 'gps' && modo !== 'procurando' && <span className="prog"><i style={{ width: t * 100 + '%' }} /></span>}
-        </p>
-        <button className={'bt largo ' + (perto ? 'bt-a' : 'bt-v')} onClick={() => vai('inspecao/' + i)}>Cheguei ao ponto</button>
-        <p className="nota">O mapa e a rota ficam salvos no aparelho; a navegação funciona sem internet.</p>
+        {modo === 'simulado' && <div className="prog"><i style={{ width: t * 100 + '%' }} /></div>}
+        <button className={'bt largo ' + (perto ? 'bt-p' : 'bt-c')} onClick={() => vai('inspecao/' + i)}>Cheguei</button>
       </section>
     </div>
   )
 }
 
 /* ---------------- Inspeção (RF11) ---------------- */
-const ACHADOS = ['Praga', 'Doença', 'Falta de água', 'Falha de plantio', 'Erosão', 'Não encontrei nada']
+const ACHADOS = ['Praga', 'Doença', 'Falta de água', 'Falha de plantio', 'Erosão']
+const NIVEIS = ['Baixo', 'Médio', 'Alto']
+// sugestão inicial por tipo de alerta (a pessoa troca se o campo mostrar outra coisa)
+const ACHADO_DO: Record<string, string> = { 'Mancha de vigor baixo': 'Falha de plantio', 'Ferrugem-asiática': 'Doença', 'Lagarta-do-cartucho': 'Praga' }
+const NOTA_DO: Record<string, string> = {
+  'Mancha de vigor baixo': 'Falhas na linha de plantio no centro da mancha, cerca de 30% de plantas a menos.',
+  'Ferrugem-asiática': 'Pústulas na face de baixo das folhas do baixeiro.',
+  'Lagarta-do-cartucho': 'Lagartas no cartucho em 4 de 10 plantas.',
+}
 
 async function comprime(f: File): Promise<string> {
   const url = URL.createObjectURL(f)
@@ -139,62 +137,68 @@ async function comprime(f: File): Promise<string> {
 
 export function Inspecao({ i }: { i: number }) {
   const e = useEstado()
-  const ts = useTalhoes(e)
+  const ts = useTalhoes(e, e.fazenda)
   const online = useOnline()
-  const r = useRotaOrdenada(e)
+  const r = useRotaOrdenada(e, e.fazenda)
   const x = r[Math.min(i, r.length - 1)]
+  const [conf, setConf] = useState<boolean | null>(null)
   const [foto, setFoto] = useState<string | undefined>()
   const [achado, setAchado] = useState<string | null>(null)
-  const [grav, setGrav] = useState<string | null>(null)
+  const [nivel, setNivel] = useState<string | null>(null)
   const [obs, setObs] = useState('')
   const [erro, setErro] = useState('')
-  if (!x) return <div className="pagina"><p className="nota">Sem pontos na rota. <a href="#/rota">Voltar</a></p></div>
+  if (!x) return <div className="pagina"><p className="sub">Sem pontos na rota. <a href="#/campo">Voltar</a></p></div>
   const t = ts.find(tt => tt.id === x.a.t)!
-  const nada = achado === 'Não encontrei nada'
-  const ok = achado && (nada || grav)
+  const ok = conf === false || (conf && achado && nivel)
   const ultimo = i >= r.length - 1
 
   const salvar = () => {
     if (!ok) return
     muda(s => ({
       insp: [...s.insp.filter(q => q.alerta !== x.a.id), {
-        id: novoId('i'), alerta: x.a.id, talhao: t.id, achado: achado!, grav: nada ? '-' : grav!, obs, confirmada: !nada,
-        foto, quando: new Date().toISOString(), st: online ? 'enviada' : 'pendente', por: s.usuario.nome,
+        id: novoId('i'), alerta: x.a.id, talhao: t.id, achado: conf ? achado! : 'Descartado', grav: conf ? nivel! : '-', obs, confirmada: !!conf,
+        foto, quando: new Date().toISOString(), st: online ? 'enviada' : 'pendente',
       }],
     }))
-    aviso(online ? 'Inspeção enviada' : 'Sem sinal: inspeção salva no aparelho')
+    aviso(online ? 'Inspeção salva' : 'Sem sinal: inspeção na fila')
     vai(ultimo ? 'fila' : 'navegar/' + (i + 1))
   }
 
   return (
     <div className="pagina estreita inspecao">
       <a className="voltar" href={'#/navegar/' + i}><Icone n="voltar" c="p" />Navegação</a>
-      <div className="cab"><div><h1>Inspeção · ponto {i + 1} de {r.length}</h1><p>{t.nome} · {x.a.tipo.toLowerCase()} · <Pri p={x.a.pri} /></p></div></div>
-      {!online && <div className="aviso amarelo"><Icone n="sinal" /><div><b>Sem sinal</b><span>A inspeção fica guardada no aparelho e sobe sozinha quando o sinal voltar.</span></div></div>}
+      <h1>{t.nome}</h1>
+      <p className="sub">Ponto {i + 1} de {r.length} · {x.a.tipo} · <Pri p={x.a.pri} /></p>
+      <div className="escolha" role="group" aria-label="O alerta procede?">
+        <button aria-pressed={conf === true} onClick={() => { setConf(true); setAchado(a => a || ACHADO_DO[x.a.tipo] || 'Praga'); setNivel(n => n || 'Médio'); setFoto(f => f || import.meta.env.BASE_URL + FOTO_EXEMPLO); setObs(o => o || NOTA_DO[x.a.tipo] || '') }}><Icone n="check" />Confirmar</button>
+        <button aria-pressed={conf === false} onClick={() => { setConf(false); setAchado(null); setNivel(null) }}><Icone n="x" />Descartar</button>
+      </div>
+      <AnimatePresence initial={false}>
+        {conf && (
+          <motion.div className="confirma" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.3, ease: EASE }}>
+            <label className="rot" id="achado-rot">O que é</label>
+            <div className="chips" role="group" aria-labelledby="achado-rot">
+              {ACHADOS.map(a => <button key={a} className="chip" aria-pressed={achado === a} onClick={() => setAchado(a)}>{a}</button>)}
+            </div>
+            <label className="rot" id="nivel-rot">Nível de infestação</label>
+            <div className="seg claro" role="group" aria-labelledby="nivel-rot">
+              {NIVEIS.map(g => <button key={g} aria-pressed={nivel === g} onClick={() => setNivel(g)}>{g}</button>)}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       <label className={'foto' + (foto ? ' tem' : '')} style={foto ? { backgroundImage: `url(${foto})` } : undefined}>
         <input type="file" accept="image/*" capture="environment" onChange={async ev => {
-          const f = ev.target.files?.[0]; if (!f) return
-          try { setFoto(await comprime(f)); setErro('') } catch { setErro('Não consegui ler essa imagem. Tente outra foto.') }
+          const fl = ev.target.files?.[0]; if (!fl) return
+          try { setFoto(await comprime(fl)); setErro('') } catch { setErro('Não consegui ler essa imagem.') }
         }} />
-        {foto ? <span className="trocar">Trocar foto</span> : <><Icone n="camera" c="g" /><b>Tirar foto do ponto</b><span>Abre a câmera no celular</span></>}
+        {foto ? <span className="trocar">Trocar foto</span> : <><Icone n="camera" /><b>Foto</b></>}
       </label>
-      {!foto && <button className="bt bt-t" onClick={() => setFoto(import.meta.env.BASE_URL + FOTO_EXEMPLO)}>Usar foto de exemplo</button>}
+      {!foto && <button className="bt-txt" onClick={() => setFoto(import.meta.env.BASE_URL + FOTO_EXEMPLO)}>Usar foto de exemplo</button>}
       {erro && <p className="erro" role="alert">{erro}</p>}
-      <label className="rot" id="achado-rot">O que você encontrou?</label>
-      <div className="chips" role="group" aria-labelledby="achado-rot">
-        {ACHADOS.map(a => <button key={a} className="chip" aria-pressed={achado === a} onClick={() => { setAchado(a); if (a === 'Não encontrei nada') setGrav(null) }}>{a}</button>)}
-      </div>
-      {nada && <p className="nota">O ponto vira falso positivo e ajuda a IA a errar menos (UC01, fluxo A4).</p>}
-      {achado && !nada && <>
-        <label className="rot" id="grav-rot">Gravidade</label>
-        <div className="seg claro" role="group" aria-labelledby="grav-rot">
-          {['Baixa', 'Média', 'Alta'].map(g => <button key={g} aria-pressed={grav === g} onClick={() => setGrav(g)}>{g}</button>)}
-        </div>
-      </>}
-      <label className="rot" htmlFor="obs">Observação (opcional)</label>
-      <textarea id="obs" className="campo" rows={3} value={obs} onChange={ev => setObs(ev.target.value)} placeholder="Ex.: pústulas na face de baixo das folhas" maxLength={400} />
-      <button className="bt bt-a largo" disabled={!ok} onClick={salvar}>{ultimo ? 'Salvar e terminar a rota' : 'Salvar e ir ao próximo ponto'}</button>
-      {!ok && <p className="nota">{!achado ? 'Escolha o que encontrou para salvar.' : 'Escolha a gravidade para salvar.'}</p>}
+      <label className="rot" htmlFor="obs">Nota</label>
+      <textarea id="obs" className="campo" rows={2} value={obs} onChange={ev => setObs(ev.target.value)} maxLength={400} />
+      <button className="bt bt-p largo" disabled={!ok} onClick={salvar}>{ultimo ? 'Salvar e terminar' : 'Salvar e seguir'}</button>
     </div>
   )
 }
@@ -203,9 +207,9 @@ export function Inspecao({ i }: { i: number }) {
 export function resumoTexto(e: Estado) {
   const linhas = e.insp.map(q => {
     const a = ALERTAS.find(x => x.id === q.alerta)
-    return `- ${q.talhao.replace('T', 'Talhão ')}: ${a?.tipo.toLowerCase()} -> ${q.achado}${q.grav !== '-' ? ' (gravidade ' + q.grav.toLowerCase() + ')' : ''}${q.obs ? '. ' + q.obs : ''}`
+    return `- ${q.talhao}: ${a?.tipo.toLowerCase()} -> ${q.achado}${q.grav !== '-' ? ' (nível ' + q.grav.toLowerCase() + ')' : ''}${q.obs ? '. ' + q.obs : ''}`
   })
-  return `Resumo do dia 26/12 · ${e.fazenda.nome}\n${e.insp.length} ponto(s) inspecionado(s):\n${linhas.join('\n') || '- nenhum ainda'}\nEnviado pelo AGROAI.`
+  return `Resumo do dia · ${achaFazenda(e, e.fazenda)?.nome}\n${e.insp.length} ponto(s):\n${linhas.join('\n') || '- nenhum'}\nAGROAI`
 }
 
 export function Fila() {
@@ -215,7 +219,6 @@ export function Fila() {
   const enviando = useRef(false)
   const pend = e.insp.filter(q => q.st === 'pendente')
   const rc = retornoCampo(e)
-  const agro = e.membros.find(m => m.perfil === 'agronomo' && m.resumo)
 
   const enviar = () => {
     if (enviando.current || !pend.length) return
@@ -231,38 +234,33 @@ export function Fila() {
   const compartilhar = async () => {
     const txt = resumoTexto(e)
     if (navigator.share) { try { await navigator.share({ title: 'Resumo do dia', text: txt }); return } catch { /* cancelado */ } }
-    try { await navigator.clipboard.writeText(txt); aviso('Resumo copiado') } catch { aviso('Não consegui copiar o resumo') }
+    try { await navigator.clipboard.writeText(txt); aviso('Resumo copiado') } catch { aviso('Não consegui copiar') }
   }
 
   return (
     <div className="pagina estreita fila">
-      <a className="voltar" href="#/rota"><Icone n="voltar" c="p" />Rota</a>
-      <div className="cab"><div><h1>Inspeções de hoje</h1><p>{e.insp.length} registrada(s) · {pend.length} aguardando sinal</p></div></div>
-      <div className={'sinal-linha ' + (online ? 'on' : 'off')}>
-        <Icone n="sinal" /><b>{online ? 'Com sinal' : 'Sem sinal'}</b>
-        <button className={'tog' + (online ? ' on' : '')} onClick={() => muda(s => ({ semSinal: !s.semSinal }))} aria-label="Simular sinal" aria-pressed={online}><i /></button>
-      </div>
-      {prog > 0 && <div className="prog grande" role="progressbar" aria-valuenow={prog} aria-valuemin={0} aria-valuemax={100}><i style={{ width: prog + '%' }} /></div>}
-      <ul className="fila-lista">
-        {e.insp.map(q => {
+      <a className="voltar" href="#/campo"><Icone n="voltar" c="p" />Rota</a>
+      <h1>Inspeções de hoje</h1>
+      <p className="sub">{e.insp.length} registradas{pend.length ? ` · ${pend.length} na fila` : ''}</p>
+      {prog > 0 && <div className="prog" role="progressbar" aria-valuenow={prog} aria-valuemin={0} aria-valuemax={100}><i style={{ width: prog + '%' }} /></div>}
+      <ul className="lista-insp">
+        {e.insp.map((q, k) => {
           const a = ALERTAS.find(x => x.id === q.alerta)
           return (
-            <li key={q.id}>
+            <motion.li key={q.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: k * 0.05 }}>
               {q.foto ? <img src={q.foto} alt="" /> : <i className="sem-foto"><Icone n="camera" /></i>}
-              <div><b>{q.talhao.replace('T', 'Talhão ')} · {q.achado}</b><span>{new Date(q.quando).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · {a?.tipo.toLowerCase()}{q.grav !== '-' ? ' · gravidade ' + q.grav.toLowerCase() : ''}</span></div>
-              <em className={q.st}>{q.st === 'pendente' ? 'Aguardando' : 'Enviada'}</em>
-            </li>
+              <div><b>{q.achado}</b><span>{new Date(q.quando).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · {a?.tipo}{q.grav !== '-' ? ' · nível ' + q.grav.toLowerCase() : ''}</span></div>
+              <em className={q.st}>{q.st === 'pendente' ? 'Na fila' : 'Enviada'}</em>
+            </motion.li>
           )
         })}
-        {!e.insp.length && <li className="nota vazio-linha">Nenhuma inspeção ainda. Inicie a rota de hoje.</li>}
+        {!e.insp.length && <li className="vazio"><Icone n="camera" /><b>Nenhuma inspeção</b></li>}
       </ul>
-      {pend.length > 0 && online && <button className="bt bt-v largo" onClick={enviar}><Icone n="enviar" c="p" />Enviar {pend.length} agora</button>}
-      {pend.length > 0 && !online && <p className="nota">Ligue o sinal acima para ver a fila subir sozinha (até 1 min depois que o sinal volta, RNF01).</p>}
+      {pend.length > 0 && online && <button className="bt bt-p largo" onClick={enviar}><Icone n="enviar" c="p" />Enviar {pend.length}</button>}
       {e.insp.length > 0 && (
-        <section className="painel resumo">
-          <h2 className="sec">Resumo do dia</h2>
-          <div className="numeros-grandes"><div><strong>{rc.conf}</strong><span>confirmados</span></div><div><strong>{rc.falsos}</strong><span>falsos positivos</span></div><div><strong>{rc.precisaoCampo != null ? Math.round(rc.precisaoCampo * 100) + '%' : '-'}</strong><span>acerto da IA hoje</span></div></div>
-          <p className="nota">{agro ? `Vai para ${agro.nome}, agrônoma responsável, no fim do dia (RF17).` : 'Convide um agrônomo em Equipe para receber o resumo.'} As respostas entram na próxima recalibração do modelo (RF12).</p>
+        <section className="cartao">
+          <h2>Resumo</h2>
+          <dl className="numeros"><div><dt>Confirmados</dt><dd>{rc.conf}</dd></div><div><dt>Descartados</dt><dd>{rc.falsos}</dd></div><div><dt>Acerto da IA</dt><dd>{rc.precisaoCampo != null ? Math.round(rc.precisaoCampo * 100) + '%' : '-'}</dd></div></dl>
           <div className="bts"><button className="bt bt-c" onClick={compartilhar}><Icone n="enviar" c="p" />Compartilhar</button>
             <a className="bt bt-c" target="_blank" rel="noreferrer" href={'https://wa.me/?text=' + encodeURIComponent(resumoTexto(e))}><Icone n="whats" c="p" />WhatsApp</a></div>
         </section>

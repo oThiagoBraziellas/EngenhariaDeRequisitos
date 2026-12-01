@@ -1,72 +1,48 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { ALERTAS, SEDE, TALHOES_BASE, montaTalhao, posAlerta, type Alerta, type Talhao } from './dados'
+import { ALERTAS, type Categoria, DATA_ATUAL, FAZENDAS, FOTO_EXEMPLO, SEDE, TALHOES_BASE, montaTalhao, ndviSimNa, posAlerta, type Alerta, type Fazenda, type Talhao, type Unidade } from './dados'
 import { distM, type LngLat, type Pct } from './geo'
 import { medeNdvi, type Medida } from './ndvi'
-
-export type Perfil = 'produtor' | 'agronomo' | 'admin'
-export const NOME_PERFIL: Record<Perfil, string> = { produtor: 'Produtor', agronomo: 'Agrônomo', admin: 'Administrador' }
+import type { Amostra } from './mip'
+import type { Laudo } from './solo'
+import type { Aplicacao, Plantio } from './operacoes'
 
 export interface Inspecao {
   id: string; alerta: string; talhao: string; achado: string; grav: string; obs: string
-  confirmada: boolean; foto?: string; quando: string; st: 'pendente' | 'enviada'; por: string
+  confirmada: boolean; foto?: string; quando: string; st: 'pendente' | 'enviada'
 }
-export interface Proprio { id: string; nome: string; cult: 'Soja' | 'Milho'; pct: Pct[]; origem: 'desenho' | 'CAR' }
-export interface SafraTalhao { cultura: string; plantio: string; colheita: string }
-export interface Membro { id: string; nome: string; contato: string; perfil: Perfil; st: 'convidado' | 'ativo'; desde: string; resumo: boolean }
-export interface Registro { quando: string; quem: string; acao: string; ok: boolean }
-export interface VersaoModelo { v: string; cultura: string; precisao: number; recall: number; amostras: number; st: 'publicada' | 'candidata' | 'arquivada'; data: string; nota: string }
-export interface Msg { de: 'eu' | 'ia'; txt: string }
+export interface Proprio { id: string; faz: string; nome: string; cult: 'Soja' | 'Milho'; pct: Pct[] }
 
 export interface Estado {
   entrou: boolean
-  usuario: { nome: string; contato: string; perfil: Perfil }
-  fazenda: { nome: string; mun: string; cult: string[] }
+  usuario: { nome: string; email: string; cargo?: string; tel?: string }
+  avisos: { push: boolean; email: boolean; whatsapp: boolean; rota: boolean; resumo: boolean }
+  fazenda: string | null
+  unidade: Unidade
+  fazendasProprias: Fazenda[]
   proprios: Proprio[]
-  safras: Record<string, SafraTalhao>
-  rota: string[]
-  ignorados: string[]
   insp: Inspecao[]
-  semSinal: boolean
-  notif: { hora: string; push: boolean; whatsapp: boolean; whatsNum: string; email: boolean }
-  mapasOff: boolean
-  membros: Membro[]
-  registros: Registro[]
-  modelos: VersaoModelo[]
-  passagens: string[]
-  chat: Msg[]
+  /** MIP: amostras lançadas no app, níveis de controle editados e pontos de amostragem ajustados por talhão */
+  mip: Amostra[]
+  niveis: Record<string, number>
+  pontosMip: Record<string, LngLat[]>
+  /** laudos de solo editados por talhão (sem isso, vale o exemplo) */
+  laudos: Record<string, Laudo[]>
+  /** caderno de campo: aplicações lançadas, plantio editado e integração simulada */
+  aplicacoes: Aplicacao[]
+  plantios: Record<string, Plantio>
+  johnDeere: boolean
+  /** alfinetes de anotação livre no mapa */
+  alfinetes: { id: string; pos: LngLat; cat: Categoria | 'outro'; nota: string; foto?: string; data: string }[]
 }
 
-const CHAVE = 'agroai-mvp-v3'
-const agora = () => new Date().toISOString()
-const SAFRAS_INI: Record<string, SafraTalhao> = {
-  T1: { cultura: 'Soja', plantio: '2025-10-08', colheita: '2026-02-10' },
-  T2: { cultura: 'Soja', plantio: '2025-10-05', colheita: '2026-02-05' },
-  T3: { cultura: 'Soja', plantio: '2025-10-12', colheita: '2026-02-15' },
-  T4: { cultura: 'Milho', plantio: '2025-10-20', colheita: '2026-03-10' },
-  T5: { cultura: 'Soja', plantio: '2025-10-10', colheita: '2026-02-12' },
-  T6: { cultura: 'Soja', plantio: '2025-10-15', colheita: '2026-02-18' },
-}
+const CHAVE = 'agroai-mvp-v6'
 export const INICIAL: Estado = {
   entrou: false,
-  usuario: { nome: 'Thiago', contato: '(64) 99999-0000', perfil: 'produtor' },
-  fazenda: { nome: 'Fazenda Boa Vista', mun: 'Rio Verde (GO)', cult: ['Soja', 'Milho'] },
-  proprios: [], safras: SAFRAS_INI, rota: ['a1', 'a2', 'a3'], ignorados: [], insp: [], semSinal: false,
-  notif: { hora: '06:00', push: false, whatsapp: false, whatsNum: '', email: true }, mapasOff: true,
-  membros: [
-    { id: 'm1', nome: 'Carla Menezes', contato: 'carla.agro@exemplo.com', perfil: 'agronomo', st: 'ativo', desde: '2025-10-02', resumo: true },
-    { id: 'm2', nome: 'Seu João', contato: '(64) 98888-1111', perfil: 'produtor', st: 'ativo', desde: '2025-09-20', resumo: false },
-  ],
-  registros: [
-    { quando: '2025-12-24T21:12:00', quem: 'contato desconhecido', acao: 'tentou abrir a Fazenda Boa Vista sem convite', ok: false },
-    { quando: '2025-12-25T07:40:00', quem: 'Carla Menezes', acao: 'abriu os alertas', ok: true },
-  ],
-  modelos: [
-    { v: 'v1.2', cultura: 'Soja', precisao: 0.81, recall: 0.74, amostras: 1240, st: 'publicada', data: '2025-11-28', nota: 'Treinada com a safra 24/25 do Sudoeste goiano' },
-    { v: 'v1.1', cultura: 'Soja', precisao: 0.77, recall: 0.70, amostras: 980, st: 'arquivada', data: '2025-09-30', nota: 'Primeira versão regional' },
-    { v: 'v0.9', cultura: 'Milho', precisao: 0.69, recall: 0.63, amostras: 410, st: 'publicada', data: '2025-10-15', nota: 'Poucas amostras; confiança baixa vira "verificar em campo"' },
-  ],
-  passagens: ['20251006', '20251130', '20251225'],
-  chat: [],
+  usuario: { nome: 'Administrador', email: 'admin@agroai.app', cargo: 'Gestor da fazenda', tel: '(64) 99999-0000' },
+  avisos: { push: true, email: true, whatsapp: false, rota: true, resumo: true },
+  fazenda: null, unidade: 'ha', fazendasProprias: [], proprios: [], mip: [], niveis: {}, pontosMip: {}, laudos: {}, aplicacoes: [], plantios: {}, johnDeere: false, alfinetes: [],
+  // inspeção de exemplo já feita no Talhão 6
+  insp: [{ id: 'i-ex1', alerta: 'a5', talhao: 'T6', achado: 'Falha de plantio', grav: 'Baixo', obs: 'Falhas curtas na linha, sem doença nas plantas em volta.', confirmada: true, foto: import.meta.env.BASE_URL + FOTO_EXEMPLO, quando: '2025-12-24T09:40:00', st: 'enviada' }],
 }
 
 function ler(): Estado {
@@ -75,65 +51,69 @@ function ler(): Estado {
 }
 
 let E = ler()
-{ const pf = new URLSearchParams(location.search).get('perfil'); if (pf === 'produtor' || pf === 'agronomo' || pf === 'admin') E = { ...E, usuario: { ...E.usuario, perfil: pf } } }
+if (new URLSearchParams(location.search).has('demo')) E = { ...E, entrou: true }
 const ouvintes = new Set<() => void>()
-export let avisoArmazenamento = false
 
 export function muda(f: (e: Estado) => Partial<Estado>) {
   E = { ...E, ...f(E) }
-  try { localStorage.setItem(CHAVE, JSON.stringify(E)); avisoArmazenamento = false }
-  catch { avisoArmazenamento = true }
+  try { localStorage.setItem(CHAVE, JSON.stringify(E)) } catch { /* segue só na memória */ }
   ouvintes.forEach(o => o())
 }
-export function registra(acao: string, ok = true) {
-  muda(e => ({ registros: [{ quando: agora(), quem: e.usuario.nome + ' (' + NOME_PERFIL[e.usuario.perfil] + ')', acao, ok }, ...e.registros].slice(0, 200) }))
-}
 export function zera() { try { localStorage.removeItem(CHAVE) } catch { /* nada */ } E = INICIAL; ouvintes.forEach(o => o()) }
-export const estadoAtual = () => E
 
 export const useEstado = () => useSyncExternalStore(cb => { ouvintes.add(cb); return () => ouvintes.delete(cb) }, () => E)
 
-/** Sinal: o aparelho está sem internet de verdade ou o usuário simulou a falta de sinal. */
+/** Sinal real do aparelho. */
 export function useOnline() {
-  const e = useEstado()
   const [rede, setRede] = useState(navigator.onLine)
   useEffect(() => {
     const on = () => setRede(true), off = () => setRede(false)
     addEventListener('online', on); addEventListener('offline', off)
     return () => { removeEventListener('online', on); removeEventListener('offline', off) }
   }, [])
-  return rede && !e.semSinal
+  return rede
 }
 
-/** O que cada perfil pode fazer (RNF04: só quem o produtor autorizou). */
-export const pode = (e: Estado, acao: 'editar' | 'campo' | 'gestao' | 'modelos' | 'equipe') => {
-  const p = e.usuario.perfil
-  if (acao === 'modelos') return p === 'admin'
-  if (acao === 'gestao') return p === 'admin'
-  if (acao === 'equipe') return p !== 'agronomo'
-  if (acao === 'editar') return p !== 'agronomo'
-  return true
-}
+/** Uma fazenda por conta: a cadastrada pela pessoa ou, na conta de demonstração, a Boa Vista. */
+export const fazendas = (e: Estado) => e.fazendasProprias.length ? e.fazendasProprias.slice(0, 1) : FAZENDAS
+export const fazendaAtual = (e: Estado) => fazendas(e)[0]
+export const achaFazenda = (e: Estado, id?: string | null) => fazendas(e).find(f => f.id === id)
 
 export function talhoes(e: Estado): Talhao[] {
-  return TALHOES_BASE.map(t => ({ ...t, cult: (e.safras[t.id]?.cultura as 'Soja' | 'Milho') || t.cult }))
-    .concat(e.proprios.map((p, i) => montaTalhao(p.id, 7 + i, p.nome, p.cult, p.pct, { proprio: true })))
+  return TALHOES_BASE.concat(e.proprios.map(p => {
+    const n = TALHOES_BASE.filter(t => t.faz === p.faz).length + e.proprios.filter(q => q.faz === p.faz).indexOf(p) + 1
+    const cena = achaFazenda(e, p.faz)?.cena
+    return montaTalhao(p.id, p.faz, n, p.nome, p.cult, p.pct, { proprio: true, ndviSim: cena ? undefined : 0.74 })
+  }))
 }
+export const talhoesDa = (e: Estado, faz?: string | null) => talhoes(e).filter(t => t.faz === faz)
 export const achaTalhao = (e: Estado, id: string) => talhoes(e).find(t => t.id === id)
-export const alertasAtivos = (e: Estado) => ALERTAS.filter(a => !e.ignorados.includes(a.id) && e.passagens.includes('20251225'))
 export const achaAlerta = (id: string) => ALERTAS.find(a => a.id === id)
 export const inspDoAlerta = (e: Estado, id: string) => e.insp.find(i => i.alerta === id)
+const PESO = { alta: 0, 'média': 1, baixa: 2 }
+export const porGravidade = (a: Alerta, b: Alerta) => PESO[a.pri] - PESO[b.pri] || b.conf - a.conf
+/** Alertas ativos da fazenda (detectados e riscos de clima), do mais grave ao mais leve. */
+export function alertasDa(e: Estado, faz?: string | null) {
+  const ids = new Set(talhoesDa(e, faz).map(t => t.id))
+  return ALERTAS.filter(a => ids.has(a.t)).sort(porGravidade)
+}
+export const sedeDa = (e: Estado, faz?: string | null): LngLat => {
+  if (faz === 'F1') return SEDE
+  const ts = talhoesDa(e, faz)
+  return ts.length ? [Math.min(...ts.flatMap(t => t.contorno.map(p => p[0]))) - 0.002, ts[0].centro[1]] : achaFazenda(e, faz)?.centro || SEDE
+}
 
 export interface Parada { a: Alerta; pos: LngLat; m: number }
-/** Ordem da rota: testa todas as ordens e fica com a menor distância; prioridade alta cedo pesa a favor. */
-export function rotaOrdenada(e: Estado): Parada[] {
+/** Rota com todos os alertas da fazenda: testa as ordens e fica com a menor distância; prioridade alta cedo pesa a favor. */
+export function rotaOrdenada(e: Estado, faz?: string | null): Parada[] {
   const tal = (id: string) => achaTalhao(e, id)
-  const ids = e.rota.filter(id => !e.ignorados.includes(id) && e.passagens.includes('20251225'))
+  const ids = alertasDa(e, faz).map(a => a.id).slice(0, 8)
   const peso: Record<string, number> = { alta: 500, 'média': 150, baixa: 0 }
+  const sede = sedeDa(e, faz)
   let melhor: string[] = [], mc = Infinity
   const perm = (arr: string[], k: number) => {
     if (k === arr.length) {
-      let c = 0, at = SEDE
+      let c = 0, at = sede
       arr.forEach((id, i) => { const a = achaAlerta(id)!, p = posAlerta(a, tal); c += distM(at, p) * 1.25 + peso[a.pri] * i; at = p })
       if (c < mc) { mc = c; melhor = arr.slice() }
       return
@@ -141,43 +121,70 @@ export function rotaOrdenada(e: Estado): Parada[] {
     for (let j = k; j < arr.length; j++) { [arr[k], arr[j]] = [arr[j], arr[k]]; perm(arr, k + 1); [arr[k], arr[j]] = [arr[j], arr[k]] }
   }
   perm(ids, 0)
-  let at = SEDE
+  let at = sede
   return melhor.map(id => { const a = achaAlerta(id)!, pos = posAlerta(a, tal), m = distM(at, pos) * 1.25; at = pos; return { a, pos, m } })
 }
 export const totalM = (r: Parada[]) => r.reduce((s, p) => s + p.m, 0)
 export const minutos = (r: Parada[]) => Math.round((totalM(r) / 1000 / 25) * 60 + r.length * 12)
 
-/** Métricas do retorno de campo usadas na recalibração (RF12). */
 export function retornoCampo(e: Estado) {
   const conf = e.insp.filter(i => i.confirmada).length, falsos = e.insp.filter(i => !i.confirmada).length
   return { conf, falsos, total: conf + falsos, precisaoCampo: conf + falsos ? conf / (conf + falsos) : null }
 }
 
-/** NDVI medido na grade real; null enquanto carrega. */
-export function useNdvi(pct: Pct[] | undefined, data: string) {
+/** NDVI do talhão numa data: medido na grade real (Boa Vista) ou simulado (outras fazendas). null enquanto carrega. */
+export function useNdvi(t: Pick<Talhao, 'pct' | 'ndviSim'> | undefined, data: string) {
   const [m, setM] = useState<Medida | null>(null)
-  const chave = JSON.stringify(pct) + data
+  const chave = JSON.stringify(t?.pct) + data + t?.ndviSim
   useEffect(() => {
     let vivo = true
-    if (pct) medeNdvi(pct, data).then(r => { if (vivo) setM(r) }).catch(() => { if (vivo) setM(null) })
+    if (t?.ndviSim != null) { const v = ndviSimNa(t.ndviSim, data); setM({ media: v, min: Math.max(0, v - 0.22), baixo: v < 0.6 ? 0.55 : Math.max(0, (0.75 - v) * 0.8), celulas: 0 }) }
+    else if (t && t.pct.length >= 3) medeNdvi(t.pct, data).then(r => { if (vivo) setM(r) }).catch(() => { if (vivo) setM(null) })
+    else setM(null)
     return () => { vivo = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chave])
   return m
 }
 
-/** Versões memorizadas (evitam redesenhar o mapa a cada render). */
-export function useRotaOrdenada(e: Estado) {
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => rotaOrdenada(e), [e.rota, e.ignorados, e.proprios, e.passagens])
+/** Série de NDVI do talhão nas datas das cenas (ou a série medida de 25 cenas nos talhões 1 e 2). */
+export function useSerie(t: Talhao | undefined, datas: string[], serieReal: { d: string; A: number; B: number }[]) {
+  const [s, setS] = useState<{ d: string; v: number }[] | null>(null)
+  useEffect(() => {
+    if (!t) return
+    let vivo = true
+    const iso = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`
+    if (t.serie) setS(serieReal.map(x => ({ d: x.d, v: x[t.serie!] })))
+    else if (t.ndviSim != null) setS(datas.map(d => ({ d: iso(d), v: ndviSimNa(t.ndviSim!, d) })))
+    else Promise.all(datas.map(d => medeNdvi(t.pct, d))).then(v => { if (vivo) setS(datas.map((d, i) => ({ d: iso(d), v: v[i]?.media ?? 0 }))) })
+    return () => { vivo = false }
+  }, [t, datas, serieReal])
+  return s
 }
-export function useAtivos(e: Estado) {
+
+export function useTalhoes(e: Estado, faz?: string | null) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => alertasAtivos(e), [e.ignorados, e.passagens])
+  return useMemo(() => faz === undefined ? talhoes(e) : talhoesDa(e, faz), [e.proprios, e.fazendasProprias, faz])
 }
-export function useTalhoes(e: Estado) {
+export function useAlertas(e: Estado, faz?: string | null) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => talhoes(e), [e.proprios, e.safras])
+  return useMemo(() => alertasDa(e, faz), [e.proprios, faz])
+}
+export function useRotaOrdenada(e: Estado, faz?: string | null) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => rotaOrdenada(e, faz), [e.proprios, faz])
 }
 
 export const novoId = (p: string) => p + Math.random().toString(36).slice(2, 8)
+
+/** NDVI de 25/12 de cada talhão (medido na grade real ou simulado). */
+export function useNdviTodos(ts: Talhao[]) {
+  const [v, setV] = useState<Record<string, number>>({})
+  useEffect(() => {
+    let vivo = true
+    Promise.all(ts.map(async t => [t.id, t.ndviSim != null ? ndviSimNa(t.ndviSim, DATA_ATUAL) : (await medeNdvi(t.pct, DATA_ATUAL).catch(() => null))?.media] as const))
+      .then(r => { if (vivo) setV(Object.fromEntries(r.filter(x => x[1] != null)) as Record<string, number>) })
+    return () => { vivo = false }
+  }, [ts])
+  return v
+}
