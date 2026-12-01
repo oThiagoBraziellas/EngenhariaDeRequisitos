@@ -1,6 +1,6 @@
 import dados from '../data/dados.json'
 
-// Área da cena Sentinel-2 (tile 22KEF). Coordenadas em % da imagem: x da esquerda, y de cima.
+// Área da cena Sentinel-2 da fazenda de demonstração. Coordenadas em % da imagem: x da esquerda, y de cima.
 export const BBOX = dados.bbox as [number, number, number, number] // oeste, sul, leste, norte
 const [W, S, E, N] = BBOX
 export type Pct = [number, number]
